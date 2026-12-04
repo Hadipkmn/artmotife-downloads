@@ -44,6 +44,7 @@ jobs:
             comfyui-artmotife-assets
             collector-extension
             scripts
+            tools/sound-stage-vst3
       - uses: actions/setup-node@v4
         with:
           node-version: 22
