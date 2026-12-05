@@ -34,6 +34,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify-stable-feed:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify the Windows channel reported to Connector
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')
+          [[ "$tag" =~ ^connector-v([0-9]+[.][0-9]+[.][0-9]+)(-|$) ]]
+          expected="${BASH_REMATCH[1]}"
+          feed=$(curl --fail --silent --show-error --max-time 30 'https://artmotife.ai/api/private/connector/releases/feed/latest.yml')
+          version=$(awk '/^version: / { print $2 }' <<< "$feed")
+          endpoint=$(awk '/^path: / { print $2 }' <<< "$feed")
+          [[ "$version" == "$expected" && "$endpoint" == "ArtMotife-Connector-$expected-windows-x64.exe" ]]
+          printf 'Windows Stable feed serves %s.\n' "$version" >> "$GITHUB_STEP_SUMMARY"
   promote-qualified:
     if: ${{ inputs.qualification_run_id != '' && !inputs.windows_baseline_tag && !inputs.windows_qualification_workflow_sha }}
     uses: ./.github/workflows/promote-qualified-core.yml
@@ -74,16 +94,65 @@ jobs:
           ref: main
           ssh-key: ${{ secrets.ARTMOTIFE_PRIVATE_SOURCE_KEY }}
           persist-credentials: false
+          path: review-source
+          fetch-depth: 64
+          sparse-checkout: connector-app/package.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Hadipkmn/artmotife-private
+          ref: ${{ inputs.source_ref }}
+          ssh-key: ${{ secrets.ARTMOTIFE_PRIVATE_SOURCE_KEY }}
+          persist-credentials: false
           path: tooling
           sparse-checkout: |
             connector-app
             scripts
-      - name: Verify reviewed private source is still current main
-        run: test "$(git -C tooling rev-parse HEAD)" = "$QUALIFIED_SOURCE"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --prefix tooling/connector-app
+      - name: Confirm current main retains the qualified Windows release inputs
+        shell: bash
+        run: |
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const { execFileSync } = require('node:child_process');
+          const path = require('node:path');
+          const qualification = process.env.QUALIFIED_SOURCE;
+          const git = (directory, args) => execFileSync('git', ['-C', directory, ...args], { encoding: 'utf8' });
+          assert.equal(git('tooling', ['rev-parse', 'HEAD']).trim(), qualification);
+          git('review-source', ['merge-base', '--is-ancestor', qualification, 'HEAD']);
+          const changes = git('review-source', ['diff', '--no-renames', '--name-only', '-z', qualification, 'HEAD', '--'])
+            .split('\0').filter(Boolean);
+          if (!changes.length) process.exit(0);
+
+          // Permit only the reviewed browser and documentation paths below.
+          // Verify these against the actual qualified Electron resource matcher.
+          const browserChanges = /^ui\/src\/(?:components\/hubs\/(?:TabStoryboard\.jsx|Storyboard[^/]*\.jsx|storyboard[^/]*\.css)|services\/storyboard(?:FrameProvenance|FrameReferences|SketchFrame)Service(?:\.test)?\.(?:js|mjs))$/;
+          const docs = /^(?:MASTER_CONTEXT\.md|MEMORY\/[^\r\n]+\.md|docs\/[^\r\n]+\.md)$/;
+          const { FileMatcher } = require('./tooling/connector-app/node_modules/app-builder-lib/out/fileMatcher');
+          const build = require('./tooling/connector-app/package.json').build;
+          const directory = path.resolve('tooling/connector-app');
+          const resourceSets = [...build.extraResources, ...(build.win?.extraResources || []),
+            ...(build.extraFiles || []), ...(build.win?.extraFiles || [])];
+          const isFile = { isFile: () => true, isDirectory: () => false, isSymbolicLink: () => false };
+          for (const file of changes) {
+            assert.ok(docs.test(file) || browserChanges.test(file), 'Requalify Windows after release-source change: ' + file);
+            const candidate = path.resolve('tooling', file);
+            for (const entry of resourceSets) {
+              assert.ok(entry && typeof entry === 'object' && typeof entry.from === 'string',
+                'Unreviewed resource configuration requires a new qualification');
+              const from = path.resolve(directory, entry.from);
+              const relative = path.relative(from, candidate);
+              if (relative === '') throw new Error('Changed file is an exact Windows resource: ' + file);
+              if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) continue;
+              const matcher = new FileMatcher(from, path.resolve(directory, 'resource-verification'), value => value, entry.filter);
+              assert.ok(!matcher.createFilter()(candidate, isFile), 'Changed file is in the Windows package: ' + file);
+            }
+          }
+          console.log('Verified ' + changes.length + ' non-package changes on main after the qualified source.');
+          NODE
       - run: node --test tooling/scripts/publish-windows-stable-core.test.mjs
       - uses: actions/download-artifact@v4
         with:
@@ -100,7 +169,7 @@ jobs:
           version=$(node -p "require('./tooling/connector-app/package.json').version")
           node tooling/scripts/publish-windows-stable-core.mjs candidate "$RUNNER_TEMP/windows-stable" "$QUALIFIED_SOURCE" "$QUALIFICATION_RUN" "$version" "$WINDOWS_BASELINE_TAG"
   preflight:
-    if: ${{ !inputs.qualification_run_id && !inputs.windows_baseline_tag && !inputs.windows_qualification_workflow_sha }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.qualification_run_id && !inputs.windows_baseline_tag && !inputs.windows_qualification_workflow_sha }}
     runs-on: ubuntu-latest
     outputs:
       source_sha: ${{ steps.release.outputs.source_sha }}
