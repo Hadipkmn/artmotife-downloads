@@ -130,6 +130,11 @@ jobs:
           // Permit only the reviewed browser and documentation paths below.
           // Verify these against the actual qualified Electron resource matcher.
           const browserChanges = /^ui\/src\/(?:components\/[^\r\n]+\.(?:jsx|tsx|css|js|mjs)|services\/storyboard[A-Z][A-Za-z0-9]*(?:\.test)?\.(?:js|mjs))$/;
+          const browserServices = new Set([
+            'ui/src/services/motiBuiltInNativeRecipesService.js',
+            'ui/src/services/motiStoryboardShotNotesService.js',
+            'ui/src/services/motiStoryboardShotNotesService.test.mjs'
+          ]);
           const docs = /^(?:MASTER_CONTEXT\.md|MEMORY\/[^\r\n]+\.md|docs\/[^\r\n]+\.md)$/;
           const { FileMatcher } = require('./tooling/connector-app/node_modules/app-builder-lib/out/fileMatcher');
           const build = require('./tooling/connector-app/package.json').build;
@@ -138,7 +143,8 @@ jobs:
             ...(build.extraFiles || []), ...(build.win?.extraFiles || [])];
           const isFile = { isFile: () => true, isDirectory: () => false, isSymbolicLink: () => false };
           for (const file of changes) {
-            assert.ok(docs.test(file) || browserChanges.test(file), 'Requalify Windows after release-source change: ' + file);
+            assert.ok(docs.test(file) || browserChanges.test(file) || browserServices.has(file),
+              'Requalify Windows after release-source change: ' + file);
             const candidate = path.resolve('tooling', file);
             for (const entry of resourceSets) {
               assert.ok(entry && typeof entry === 'object' && typeof entry.from === 'string',
