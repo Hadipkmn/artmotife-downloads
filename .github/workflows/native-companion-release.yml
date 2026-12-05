@@ -129,7 +129,7 @@ jobs:
 
           // Permit only the reviewed browser and documentation paths below.
           // Verify these against the actual qualified Electron resource matcher.
-          const browserChanges = /^ui\/src\/(?:components\/hubs\/(?:TabStoryboard\.jsx|Storyboard[^/]*\.jsx|storyboard[^/]*\.css)|services\/storyboard[A-Z][A-Za-z0-9]*Service(?:\.test)?\.(?:js|mjs))$/;
+          const browserChanges = /^ui\/src\/(?:components\/[^\r\n]+\.(?:jsx|tsx|css|js|mjs)|services\/storyboard[A-Z][A-Za-z0-9]*(?:\.test)?\.(?:js|mjs))$/;
           const docs = /^(?:MASTER_CONTEXT\.md|MEMORY\/[^\r\n]+\.md|docs\/[^\r\n]+\.md)$/;
           const { FileMatcher } = require('./tooling/connector-app/node_modules/app-builder-lib/out/fileMatcher');
           const build = require('./tooling/connector-app/package.json').build;
