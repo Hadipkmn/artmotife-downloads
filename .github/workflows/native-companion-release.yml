@@ -133,7 +133,9 @@ jobs:
           const browserServices = new Set([
             'ui/src/services/motiBuiltInNativeRecipesService.js',
             'ui/src/services/motiStoryboardShotNotesService.js',
-            'ui/src/services/motiStoryboardShotNotesService.test.mjs'
+            'ui/src/services/motiStoryboardShotNotesService.test.mjs',
+            'ui/src/services/scriptScreenplayAnimatic.js',
+            'ui/src/services/scriptScreenplayAnimatic.test.mjs'
           ]);
           const docs = /^(?:MASTER_CONTEXT\.md|MEMORY\/[^\r\n]+\.md|docs\/[^\r\n]+\.md)$/;
           const { FileMatcher } = require('./tooling/connector-app/node_modules/app-builder-lib/out/fileMatcher');
