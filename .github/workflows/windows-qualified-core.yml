@@ -120,7 +120,10 @@ jobs:
           if ($files.Count -ne 3) { throw 'Expected one immutable Windows candidate' }
           $items = @($files | ForEach-Object { @{name=$_.Name;bytes=$_.Length;sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()} })
           @{source=$env:ARTMOTIFE_QUALIFICATION_SOURCE_COMMIT;workflowSource=$env:GITHUB_SHA;published=$false;files=$items} | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $dist 'candidate-receipt.json')
-          ./source/connector-app/qualifyWindowsInstaller.ps1 -Candidate "./source/connector-app/dist/ArtMotife-Connector-$version-windows-x64.exe" -Baseline StableCurrent -EvidenceDirectory $dist
+          $qualified = Get-Content -LiteralPath (Join-Path $dist 'windows-final-artifact.json') -Raw | ConvertFrom-Json
+          if ($qualified.status -ne 'passed' -or $qualified.source -ne $env:ARTMOTIFE_QUALIFICATION_SOURCE_COMMIT -or $qualified.version -ne $version) { throw 'The installed candidate proof does not match this source' }
+          $existingInstallation = Split-Path -Parent $qualified.resources
+          ./source/connector-app/qualifyWindowsInstaller.ps1 -Candidate "./source/connector-app/dist/ArtMotife-Connector-$version-windows-x64.exe" -Baseline StableCurrent -EvidenceDirectory $dist -ExistingInstallation $existingInstallation
 
       - name: Sign only matching qualified resources
         env:
