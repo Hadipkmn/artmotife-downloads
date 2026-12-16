@@ -63,7 +63,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Regression dependencies failed' }
           node --test source/connector/projectMetadataListsService.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Project metadata regression failed' }
-          npm test --prefix source/connector-app
+          # Preserve the manifest's complete suite; avoid native process timeout
+          # starvation while package-filter fixtures exercise 121k vendor paths.
+          Push-Location source/connector-app
+          try {
+            $testCommand = (Get-Content package.json -Raw | ConvertFrom-Json).scripts.test
+            if (-not $testCommand.StartsWith('node --test ')) { throw 'Unexpected Connector test command' }
+            $testArgs = $testCommand.Substring('node '.Length) -split '\s+'
+            & node --test-concurrency=1 @testArgs
+          } finally { Pop-Location }
           if ($LASTEXITCODE -ne 0) { throw 'Full Connector regression failed' }
       - name: Freeze current Stable Windows baseline for a newer Core
         shell: bash
