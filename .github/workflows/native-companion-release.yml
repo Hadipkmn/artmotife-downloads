@@ -19,6 +19,10 @@ on:
       windows_qualification_workflow_sha:
         description: Exact downloads-repo main commit used by the successful Windows qualification
         required: false
+      verify_only:
+        description: Check the published Windows feed without building or publishing anything
+        type: boolean
+        default: false
   schedule:
     - cron: '17 */6 * * *'
 
@@ -35,27 +39,25 @@ concurrency:
 
 jobs:
   verify-stable-feed:
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'schedule' || inputs.verify_only
     runs-on: ubuntu-latest
     permissions:
       contents: read
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test .github/scripts/verify-windows-stable-feed.test.mjs
       - name: Verify the Windows channel reported to Connector
-        shell: bash
-        run: |
-          set -euo pipefail
-          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')
-          [[ "$tag" =~ ^connector-v([0-9]+[.][0-9]+[.][0-9]+)(-|$) ]]
-          expected="${BASH_REMATCH[1]}"
-          feed=$(curl --fail --silent --show-error --max-time 30 'https://artmotife.ai/api/private/connector/releases/feed/latest.yml')
-          version=$(awk '/^version: / { print $2 }' <<< "$feed")
-          endpoint=$(awk '/^path: / { print $2 }' <<< "$feed")
-          [[ "$version" == "$expected" && "$endpoint" == "ArtMotife-Connector-$expected-windows-x64.exe" ]]
-          printf 'Windows Stable feed serves %s.\n' "$version" >> "$GITHUB_STEP_SUMMARY"
+        run: node .github/scripts/verify-windows-stable-feed.mjs
   promote-qualified:
-    if: ${{ inputs.qualification_run_id != '' && !inputs.windows_baseline_tag && !inputs.windows_qualification_workflow_sha }}
+    if: ${{ !inputs.verify_only && inputs.qualification_run_id != '' && !inputs.windows_baseline_tag && !inputs.windows_qualification_workflow_sha }}
     uses: ./.github/workflows/promote-qualified-core.yml
     with:
       source_sha: ${{ inputs.source_ref }}
@@ -63,7 +65,7 @@ jobs:
       qualification_run_id: ${{ inputs.qualification_run_id }}
     secrets: inherit
   promote-qualified-windows:
-    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.windows_baseline_tag != '' || inputs.windows_qualification_workflow_sha != '') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.verify_only && (inputs.windows_baseline_tag != '' || inputs.windows_qualification_workflow_sha != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -177,7 +179,7 @@ jobs:
           version=$(node -p "require('./tooling/connector-app/package.json').version")
           node tooling/scripts/publish-windows-stable-core.mjs candidate "$RUNNER_TEMP/windows-stable" "$QUALIFIED_SOURCE" "$QUALIFICATION_RUN" "$version" "$WINDOWS_BASELINE_TAG"
   preflight:
-    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.qualification_run_id && !inputs.windows_baseline_tag && !inputs.windows_qualification_workflow_sha }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.verify_only && !inputs.qualification_run_id && !inputs.windows_baseline_tag && !inputs.windows_qualification_workflow_sha }}
     runs-on: ubuntu-latest
     outputs:
       source_sha: ${{ steps.release.outputs.source_sha }}
