@@ -1,4 +1,5 @@
 name: Qualified Windows Connector release
+run-name: Qualified Windows Connector ${{ inputs.source_sha }}
 on:
   workflow_dispatch:
     inputs:
@@ -107,6 +108,14 @@ jobs:
           $version = (Get-Content source/connector-app/package.json -Raw | ConvertFrom-Json).version
           ./source/connector-app/qualifyWindowsInstaller.ps1 -Candidate "./source/connector-app/dist/ArtMotife-Connector-$version-windows-x64.exe"
 
+      # The Stable upgrade fixture deliberately reuses this installation and
+      # rolls it back to the old Core. Bind the already qualified candidate
+      # resources now, in runner-local output. No assets are uploaded or
+      # published until the following upgrade/recovery gate has passed.
+      - name: Sign only matching qualified resources
+        env:
+          ARTMOTIFE_COMPONENT_SIGNING_KEY: ${{ secrets.ARTMOTIFE_COMPONENT_SIGNING_KEY }}
+        run: node source/connector-app/prepareComponentPlatform.cjs windows source/connector-app/dist source/component-output
 
       - name: Upgrade current Stable Core and verify retained-core recovery
         if: env.ARTMOTIFE_WINDOWS_CORE_UPGRADE == 'true'
@@ -124,11 +133,9 @@ jobs:
           if ($qualified.status -ne 'passed' -or $qualified.source -ne $env:ARTMOTIFE_QUALIFICATION_SOURCE_COMMIT -or $qualified.version -ne $version) { throw 'The installed candidate proof does not match this source' }
           $existingInstallation = Split-Path -Parent $qualified.resources
           ./source/connector-app/qualifyWindowsInstaller.ps1 -Candidate "./source/connector-app/dist/ArtMotife-Connector-$version-windows-x64.exe" -Baseline StableCurrent -EvidenceDirectory $dist -ExistingInstallation $existingInstallation
+          $upgrade = Get-Content -LiteralPath (Join-Path $dist 'windows-upgrade-StableCurrent.json') -Raw | ConvertFrom-Json
+          if ($upgrade.status -ne 'passed' -or $upgrade.source -ne $env:ARTMOTIFE_QUALIFICATION_SOURCE_COMMIT -or $upgrade.candidate -ne $version -or !$upgrade.coreRecovery -or !$upgrade.candidateStartup -or !$upgrade.recoveryStartup -or !$upgrade.preservedConfiguration -or !$upgrade.preservedModel -or !$upgrade.preservedHistory) { throw 'Current Stable upgrade and recovery receipt is incomplete' }
 
-      - name: Sign only matching qualified resources
-        env:
-          ARTMOTIFE_COMPONENT_SIGNING_KEY: ${{ secrets.ARTMOTIFE_COMPONENT_SIGNING_KEY }}
-        run: node source/connector-app/prepareComponentPlatform.cjs windows source/connector-app/dist source/component-output
       - uses: actions/upload-artifact@v4
         with:
           name: release-components-windows
